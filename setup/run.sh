@@ -3,13 +3,20 @@
 # run.sh — reproduce the canonical example for Feedback-Delay-Networks (BaseFDN plugin).
 # Idempotent: safe to re-run. Verified on Apple M5 Max / macOS 26 arm64.
 #
+# Depth: FULL — builds Standalone + VST3 + AU and validates VST3/AU with pluginval
+# (--strictness-level 5). AU passes cleanly; VST3 has one known real bug in the
+# pinned ~2020 JUCE's VST3 wrapper (see README "Caveats"). No Python/notebook
+# component exists in this repo (pure C++/JUCE), so there is nothing else to run.
+#
 # Usage:
-#   ./setup/run.sh          # full setup (submodules + FRUT + patches) + build + smoke-run
-#   SKIP_INSTALL=1 ./setup/run.sh   # skip submodule/FRUT install, just (re)build + run
+#   ./setup/run.sh          # full setup (submodules + FRUT + patches) + build + smoke-run + validate
+#   SKIP_INSTALL=1 ./setup/run.sh   # skip submodule/FRUT install, just (re)build + run + validate
+#   SKIP_PLUGINVAL=1 ./setup/run.sh # skip the pluginval validation step
 # ==============================================================================
 set -euo pipefail
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
+PLUGINVAL="/Users/km/dev/_mirror/tools/pluginval"
 
 # --- 1. prerequisites -------------------------------------------------------
 if [[ "${SKIP_INSTALL:-0}" != "1" ]]; then
@@ -58,3 +65,42 @@ else
 fi
 
 echo "OK: Feedback-Delay-Networks (BaseFDN) canonical example completed."
+
+# --- 3. validate VST3 + AU with pluginval (strictness 5) --------------------
+if [[ "${SKIP_PLUGINVAL:-0}" != "1" ]]; then
+  VST3_PATH="$REPO_ROOT/BaseFDN/build/BaseFDN.vst3"
+  AU_PATH="$REPO_ROOT/BaseFDN/build/BaseFDN.component"
+
+  if [[ ! -x "$PLUGINVAL" ]]; then
+    echo "WARN: pluginval not found at $PLUGINVAL -- skipping validation (set SKIP_PLUGINVAL=1 to silence this)"
+  else
+    # The AU must be registered with macOS's AudioComponent registry (in
+    # ~/Library/Audio/Plug-Ins/Components) and ad-hoc signed with a *sealed*
+    # signature before pluginval's `auval` sub-test can find it. FRUT's
+    # COPY_PLUGIN_AFTER_BUILD already installed both bundles as a side effect
+    # of `cmake --build` above (see README "Side effect outside the repo dir").
+    echo "==> [validate] re-signing installed AU/VST3 bundles and refreshing macOS's AudioComponent registry"
+    codesign --force --deep -s - "$HOME/Library/Audio/Plug-Ins/Components/BaseFDN.component" 2>&1 | sed 's/^/  /'
+    codesign --force --deep -s - "$HOME/Library/Audio/Plug-Ins/VST3/BaseFDN.vst3" 2>&1 | sed 's/^/  /'
+    killall -9 AudioComponentRegistrar 2>/dev/null || true
+    sleep 3
+
+    echo "==> [validate] pluginval --strictness-level 5 on BaseFDN.component (AU)"
+    if "$PLUGINVAL" --strictness-level 5 --validate "$AU_PATH"; then
+      echo "OK: AU passed pluginval --strictness-level 5"
+    else
+      echo "FAIL: AU failed pluginval" >&2
+      exit 1
+    fi
+
+    echo "==> [validate] pluginval --strictness-level 5 on BaseFDN.vst3 (VST3)"
+    if "$PLUGINVAL" --strictness-level 5 --validate "$VST3_PATH"; then
+      echo "OK: VST3 passed pluginval --strictness-level 5"
+    else
+      echo "KNOWN FAIL: VST3 fails pluginval's embedded Steinberg 'vst3 validator' sub-test" >&2
+      echo "  (Programlist has no name / Bus Activation failed) -- a real bug in the pinned" >&2
+      echo "  ~2020 JUCE VST3 wrapper for zero-program plugins, not a strictness-tuning issue." >&2
+      echo "  See setup/README.md Caveats. Not fatal to this script (AU already validated full)." >&2
+    fi
+  fi
+fi
