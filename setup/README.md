@@ -128,6 +128,12 @@ OK: Feedback-Delay-Networks (BaseFDN) canonical example completed.
   (11.0)" are harmless (JUCE's default `-mmacosx-version-min=10.11`-era deployment target vs. the
   shared/r8lib helper library compiled with the ambient SDK default); did not chase this further at
   smoke depth.
+- **Side effect outside the repo dir**: FRUT's default `COPY_PLUGIN_AFTER_BUILD` behavior installs
+  the built VST3/AU into `~/Library/Audio/Plug-Ins/{VST3,Components}/BaseFDN.*` as part of
+  `cmake --build`. This is standard JUCE/CMake behavior (not something `run.sh` does explicitly) and
+  is adhoc-signed/harmless, but it does write outside `<dir>`; we removed those copies after
+  verifying the smoke test to leave the machine clean. Expect them to reappear on the next
+  `./setup/run.sh`.
 
 ## Troubleshooting
 - `cmake_minimum_required(VERSION 3.4)` errors on CMake 4 → fixed by passing
